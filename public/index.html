@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP32 Pulse Monitor</title>
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:       #050c10;
+      --surface:  #0a1820;
+      --border:   #0d3040;
+      --pulse:    #00e5ff;
+      --green:    #00ff88;
+      --red:      #ff3355;
+      --orange:   #ff6b35;
+      --text:     #c8dce6;
+      --dim:      #4a7085;
+      --mono:     'Share Tech Mono', monospace;
+      --sans:     'Rajdhani', sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: var(--sans); min-height: 100vh;
+    }
+    body::after {
+      content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 999;
+      background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.05) 2px, rgba(0,0,0,0.05) 4px);
+    }
+
+    /* ── HEADER ──────────────────────────────────────────────── */
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 28px; border-bottom: 1px solid var(--border);
+      background: linear-gradient(90deg, #070f17, #0a1820);
+    }
+    .logo { display: flex; align-items: center; gap: 12px; }
+    .logo-icon {
+      width: 36px; height: 36px; border: 2px solid var(--pulse);
+      border-radius: 6px; display: flex; align-items: center; justify-content: center;
+    }
+    .logo-icon svg { width: 22px; height: 22px; }
+    .logo-text { font-size: 1.2rem; font-weight: 700; letter-spacing: 2px; color: var(--pulse); }
+    .logo-sub  { font-family: var(--mono); font-size: 0.6rem; color: var(--dim); letter-spacing: 1px; }
+    .conn-badge {
+      display: flex; align-items: center; gap: 8px;
+      font-family: var(--mono); font-size: 0.72rem;
+      padding: 6px 14px; border: 1px solid var(--border);
+      border-radius: 20px; background: rgba(0,229,255,0.04);
+    }
+    .conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); transition: background 0.3s; }
+    .conn-dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); animation: blink 1.4s infinite; }
+    @keyframes blink { 0%,100%{ opacity:1; } 50%{ opacity:0.3; } }
+
+    /* ── STATS ROW ───────────────────────────────────────────── */
+    .stats-row {
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      gap: 12px; padding: 16px 28px;
+    }
+    .stat-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: 14px 18px;
+      position: relative; overflow: hidden;
+    }
+    .stat-card::before {
+      content: ''; position: absolute; top: 0; left: 0;
+      width: 3px; height: 100%; background: var(--pulse);
+    }
+    .stat-label { font-family: var(--mono); font-size: 0.62rem; color: var(--dim); letter-spacing: 1px; text-transform: uppercase; margin-bottom: 6px; }
+    .stat-val   { font-family: var(--mono); font-size: 1.6rem; color: var(--pulse); line-height: 1; }
+    .stat-unit  { font-size: 0.62rem; color: var(--dim); margin-top: 3px; }
+
+    /* ── MAIN ────────────────────────────────────────────────── */
+    .main { display: flex; flex-direction: column; gap: 12px; padding: 0 28px 28px; }
+
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .panel-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 11px 18px; border-bottom: 1px solid var(--border);
+      background: rgba(0,229,255,0.02);
+    }
+    .panel-title {
+      font-size: 0.76rem; font-weight: 700; letter-spacing: 2px;
+      text-transform: uppercase; color: var(--pulse);
+      display: flex; align-items: center; gap: 8px;
+    }
+    .live-dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: var(--pulse); box-shadow: 0 0 6px var(--pulse);
+      animation: blink 1s infinite;
+    }
+    .panel-tag { font-family: var(--mono); font-size: 0.62rem; color: var(--dim); }
+
+    /* ── SCOPE ───────────────────────────────────────────────── */
+    .scope-wrap {
+      position: relative; background: #030a0e; padding: 10px 0;
+    }
+    .scope-wrap::before {
+      content: ''; position: absolute; inset: 0;
+      background-image:
+        linear-gradient(var(--border) 1px, transparent 1px),
+        linear-gradient(90deg, var(--border) 1px, transparent 1px);
+      background-size: 60px 40px; opacity: 0.45;
+    }
+    #scopeCanvas { display: block; width: 100%; height: 180px; }
+
+    /* ── TABLE ───────────────────────────────────────────────── */
+    .bucket-wrap { height: 280px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+    .bucket-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.74rem; }
+    .bucket-table thead { position: sticky; top: 0; background: #0a1820; z-index: 1; }
+    .bucket-table th {
+      padding: 9px 18px; text-align: left; color: var(--dim);
+      font-size: 0.62rem; letter-spacing: 1px; text-transform: uppercase;
+      border-bottom: 1px solid var(--border);
+    }
+    .bucket-table th.right { text-align: right; }
+    .bucket-table td { padding: 9px 18px; border-bottom: 1px solid rgba(13,48,64,0.4); }
+    .bucket-table tr:hover td { background: rgba(0,229,255,0.03); }
+    .bucket-table tr:last-child td { border-bottom: none; }
+    .b-count { font-size: 1rem; font-weight: bold; }
+    .b-count.high { color: var(--green); }
+    .b-count.mid  { color: var(--pulse); }
+    .b-count.low  { color: var(--orange); }
+    .b-count.zero { color: var(--dim); }
+    .b-bar { width: 100%; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; margin-top: 4px; }
+    .b-bar-fill { height: 100%; border-radius: 2px; background: var(--pulse); transition: width 0.4s; }
+    .b-time { color: var(--dim); font-size: 0.65rem; }
+
+    /* ── LOG ─────────────────────────────────────────────────── */
+    .log-wrap {
+      height: 160px; overflow-y: auto; padding: 8px 18px;
+      font-family: var(--mono); font-size: 0.72rem;
+      scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+    }
+    .log-line { display: flex; gap: 14px; padding: 4px 0; border-bottom: 1px solid rgba(13,48,64,0.35); animation: fadeIn 0.3s ease; }
+    .log-line:last-child { border-bottom: none; }
+    .log-time  { color: var(--dim); min-width: 90px; }
+    .log-pulse { color: var(--pulse); }
+    @keyframes fadeIn { from { opacity:0; transform:translateY(-3px); } to { opacity:1; } }
+
+    /* ── TABS ────────────────────────────────────────────────── */
+    .tabs { display: flex; gap: 5px; }
+    .tab {
+      font-family: var(--mono); font-size: 0.62rem; padding: 3px 9px;
+      border: 1px solid var(--border); border-radius: 4px;
+      background: transparent; color: var(--dim); cursor: pointer;
+      transition: all 0.2s; letter-spacing: 1px;
+    }
+    .tab:hover, .tab.active { border-color: var(--pulse); color: var(--pulse); background: rgba(0,229,255,0.07); }
+
+    @media (max-width: 700px) {
+      .stats-row { grid-template-columns: repeat(2,1fr); }
+      .main, .stats-row { padding-left: 14px; padding-right: 14px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header>
+  <div class="logo">
+    <div class="logo-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#00e5ff" stroke-width="2" stroke-linecap="round">
+        <polyline points="2,12 6,12 7,4 9,20 11,10 13,14 15,12 22,12"/>
+      </svg>
+    </div>
+    <div>
+      <div class="logo-text">PULSE MONITOR</div>
+    </div>
+  </div>
+  <div class="conn-badge">
+    <div class="conn-dot" id="connDot"></div>
+    <span id="connLabel">CONNECTING...</span>
+  </div>
+</header>
+
+<!-- STATS -->
+<div class="stats-row">
+  <div class="stat-card">
+    <div class="stat-label">Total Pulses (5d)</div>
+    <div class="stat-val" id="statTotal">—</div>
+    <div class="stat-unit">pulses recorded</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Last 1 Hour</div>
+    <div class="stat-val" id="statLast10">—</div>
+    <div class="stat-unit">pulses</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Last Pulse</div>
+    <div class="stat-val" id="statLastTime" style="font-size:1rem;margin-top:5px">—</div>
+    <div class="stat-unit">server time</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Expected Rate</div>
+    <div class="stat-val">1</div>
+    <div class="stat-unit">pulse per 10 min</div>
+  </div>
+</div>
+
+<!-- MAIN -->
+<div class="main">
+
+  <!-- Waveform -->
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title"><span class="live-dot"></span> LIVE WAVEFORM</div>
+      <div class="panel-tag">LAST 60 MINUTES · AUTO-SCROLL</div>
+    </div>
+    <div class="scope-wrap">
+      <canvas id="scopeCanvas"></canvas>
+    </div>
+  </div>
+
+  <!-- 10-min table -->
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">10-MIN PULSE COUNT</div>
+      <div class="tabs">
+        <button class="tab active" data-days="0.0417">1H</button>
+        <button class="tab" data-days="0.25">6H</button>
+        <button class="tab" data-days="1">1D</button>
+        <button class="tab" data-days="5">5D</button>
+      </div>
+    </div>
+    <div class="bucket-wrap">
+      <table class="bucket-table">
+        <thead><tr>
+          <th>#</th>
+          <th>TIME INTERVAL</th>
+          <th>BAR</th>
+          <th class="right">COUNT</th>
+        </tr></thead>
+        <tbody id="bucketBody">
+          <tr><td colspan="4" style="text-align:center;color:var(--dim);padding:30px;letter-spacing:2px">NO DATA YET</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Pulse log -->
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title"><span class="live-dot"></span> PULSE LOG</div>
+      <div class="panel-tag">REAL-TIME EVENT STREAM</div>
+    </div>
+    <div class="log-wrap" id="logWrap">
+      <div style="color:var(--dim);font-family:var(--mono);font-size:0.72rem">Waiting for pulses...</div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const WS_URL = `${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`;
+
+// ── State ──────────────────────────────────────────────────────
+const waveformBuf  = [];
+const SCOPE_WINDOW = 60 * 60 * 1000; // show last 60 min on scope (matches pulse rate)
+const PULSE_W_MS   = 10000;           // each pulse shown 10 sec wide on scope
+let logLines = [];
+let barDays  = 0.0417;
+
+// ── Oscilloscope ───────────────────────────────────────────────
+const canvas = document.getElementById('scopeCanvas');
+const ctx    = canvas.getContext('2d');
+
+function resizeScope() {
+  canvas.width  = canvas.offsetWidth  * devicePixelRatio;
+  canvas.height = canvas.offsetHeight * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+}
+window.addEventListener('resize', () => { resizeScope(); });
+resizeScope();
+
+function drawScope() {
+  const W = canvas.offsetWidth, H = canvas.offsetHeight;
+  ctx.clearRect(0, 0, W, H);
+
+  const now   = Date.now();
+  const start = now - SCOPE_WINDOW;
+  const pts   = waveformBuf.filter(t => t >= start);
+
+  const HIGH_Y = H * 0.18, LOW_Y = H * 0.75;
+  const tx = t => ((t - start) / SCOPE_WINDOW) * W;
+
+  ctx.save();
+  ctx.strokeStyle = '#00e5ff';
+  ctx.shadowColor = '#00e5ff';
+  ctx.shadowBlur  = 10;
+  ctx.lineWidth   = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, LOW_Y);
+
+  if (pts.length === 0) {
+    ctx.lineTo(W, LOW_Y);
+  } else {
+    pts.forEach(pt => {
+      const px  = tx(pt);
+      const px2 = tx(pt + PULSE_W_MS);
+      ctx.lineTo(px, LOW_Y);
+      ctx.lineTo(px, HIGH_Y);
+      ctx.lineTo(Math.min(px2, W), HIGH_Y);
+      if (px2 < W) ctx.lineTo(px2, LOW_Y);
+    });
+    const last = pts[pts.length - 1];
+    if (tx(last + PULSE_W_MS) < W) ctx.lineTo(W, LOW_Y);
+  }
+  ctx.stroke();
+
+  // Pulse dots
+  ctx.fillStyle = '#00e5ff'; ctx.shadowBlur = 14;
+  pts.forEach(pt => {
+    const px = tx(pt);
+    if (px >= 0 && px <= W) { ctx.beginPath(); ctx.arc(px, HIGH_Y, 4, 0, Math.PI*2); ctx.fill(); }
+  });
+
+  ctx.restore();
+
+  // Time axis labels (60 min window)
+  ctx.fillStyle = '#4a7085';
+  ctx.font = `10px 'Share Tech Mono'`;
+  ctx.textAlign = 'center';
+  for (let m = 0; m <= 60; m += 10) {
+    const x = (m / 60) * W;
+    ctx.fillText(m === 60 ? 'NOW' : `-${60 - m}m`, x, H - 4);
+  }
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#4a7085';
+  ctx.fillText('HIGH', 4, HIGH_Y - 6);
+  ctx.fillText('LOW',  4, LOW_Y  - 6);
+}
+
+setInterval(drawScope, 1000 / 30);
+
+// ── Bucket table ───────────────────────────────────────────────
+function clsFor(count, max) {
+  if (count === 0)         return 'zero';
+  if (count >= max * 0.75) return 'high';
+  if (count >= max * 0.4)  return 'mid';
+  return 'low';
+}
+function fmtInterval(ms) {
+  const s = new Date(ms), e = new Date(ms + 600000);
+  const today = new Date().toDateString();
+  const date  = s.toDateString() === today ? '' : s.toLocaleDateString([],{month:'short',day:'numeric'}) + ' ';
+  return `<span class="b-time">${date}${s.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})} → ${e.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span>`;
+}
+
+async function loadBuckets() {
+  try {
+    const res     = await fetch(`/api/buckets?days=${barDays}`);
+    const data    = await res.json();
+    const buckets = (data.buckets || []).reverse(); // newest first
+    const max     = Math.max(...buckets.map(b => b.count), 1);
+    const tbody   = document.getElementById('bucketBody');
+
+    if (buckets.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--dim);padding:30px;letter-spacing:2px">NO DATA YET</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = buckets.map((b, i) => `
+      <tr>
+        <td style="color:var(--dim)">${buckets.length - i}</td>
+        <td>${fmtInterval(b.bucket_ms)}</td>
+        <td><div class="b-bar"><div class="b-bar-fill" style="width:${Math.round((b.count/max)*100)}%"></div></div></td>
+        <td style="text-align:right"><span class="b-count ${clsFor(b.count, max)}">${b.count}</span></td>
+      </tr>`).join('');
+
+    // Count pulses in last 1 hour across all buckets
+    const oneHourAgo = Date.now() - 60 * 60 * 1000;
+    const lastHourCount = (data.buckets || [])
+      .filter(b => b.bucket_ms >= oneHourAgo)
+      .reduce((sum, b) => sum + b.count, 0);
+    document.getElementById('statLast10').textContent = lastHourCount;
+  } catch(e) { console.error(e); }
+}
+
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    barDays = parseFloat(tab.dataset.days);
+    loadBuckets();
+  });
+});
+
+// ── Stats ──────────────────────────────────────────────────────
+async function loadStats() {
+  try {
+    const res  = await fetch('/api/stats');
+    const data = await res.json();
+    document.getElementById('statTotal').textContent = data.total_pulses || 0;
+    if (data.last_ms) {
+      document.getElementById('statLastTime').textContent =
+        new Date(data.last_ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    }
+  } catch(e) {}
+}
+
+// ── Log ────────────────────────────────────────────────────────
+function addLog(pulse) {
+  const ts = new Date(pulse.server_time || Date.now())
+    .toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  logLines.unshift({ ts, num: pulse.pulse_number || '?' });
+  if (logLines.length > 80) logLines.pop();
+  document.getElementById('logWrap').innerHTML = logLines.map(l =>
+    `<div class="log-line"><span class="log-time">${l.ts}</span><span class="log-pulse">▲ PULSE #${l.num}</span></div>`
+  ).join('');
+}
+
+// ── WebSocket ──────────────────────────────────────────────────
+const connDot   = document.getElementById('connDot');
+const connLabel = document.getElementById('connLabel');
+let ws, reconn;
+
+function connect() {
+  ws = new WebSocket(WS_URL);
+
+  ws.onopen = () => {
+    connDot.classList.add('live');
+    connLabel.textContent = 'LIVE';
+    clearTimeout(reconn);
+  };
+
+  ws.onclose = ws.onerror = () => {
+    connDot.classList.remove('live');
+    connLabel.textContent = 'RECONNECTING...';
+    reconn = setTimeout(connect, 3000);
+  };
+
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+
+    if (msg.type === 'HISTORY') {
+      waveformBuf.length = 0;
+      msg.pulses.forEach(p => waveformBuf.push(p.server_time));
+      const sorted = [...msg.pulses].sort((a,b) => b.server_time - a.server_time);
+      sorted.slice(0, 20).forEach(p => addLog(p));
+      loadStats();
+    }
+
+    if (msg.type === 'PULSE') {
+      const p = msg.pulse;
+
+      // Update waveform
+      waveformBuf.push(p.server_time);
+      const cutoff = Date.now() - SCOPE_WINDOW;
+      while (waveformBuf.length > 0 && waveformBuf[0] < cutoff) waveformBuf.shift();
+
+      // Update last pulse time
+      document.getElementById('statLastTime').textContent =
+        new Date(p.server_time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+
+      addLog(p);
+      loadStats();
+      loadBuckets();
+
+      document.title = `⚡ PULSE #${p.pulse_number} — ESP32 Monitor`;
+      setTimeout(() => { document.title = 'ESP32 Pulse Monitor'; }, 2000);
+    }
+  };
+}
+
+// ── Init ───────────────────────────────────────────────────────
+loadStats();
+loadBuckets();
+setInterval(loadStats,   60000);
+setInterval(loadBuckets, 60000);
+connect();
+</script>
+</body>
+</html>
